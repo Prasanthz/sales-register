@@ -1,0 +1,2 @@
+{"name":"sales-server","type":"module","scripts":{"seed":"node seed.js","start":"node server.js"},
+"dependencies":{"express":"^4.21.0","mongoose":"^8.7.0"}}
