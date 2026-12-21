@@ -3,68 +3,89 @@ on:
   workflow_dispatch:
     inputs:
       scale:
-        description: Target browser users
+        description: Total browsers (20 tests one runner, 100 uses five)
         type: choice
-        options: ['5', '25', '50', '100']
-        default: '5'
+        options: ['5','10','20','100']
         required: true
+        default: '5'
 permissions:
   contents: read
+  actions: read
 concurrency: sales-browser-test
 jobs:
-  prepare:
-    runs-on: ubuntu-latest
-    outputs:
-      machines: ${{ steps.plan.outputs.machines }}
-      start: ${{ steps.plan.outputs.start }}
-    steps:
-      - id: plan
-        env:
-          USERS: ${{ inputs.scale }}
-        run: |
-          curl --retry 3 --max-time 90 -fsS https://sales-register.onrender.com/ >/dev/null
-          echo "machines=$(seq 1 $((USERS/5)) | jq -sc .)" >> "$GITHUB_OUTPUT"
-          echo "start=$(($(date +%s)+120))" >> "$GITHUB_OUTPUT"
   test:
-    needs: prepare
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 16
     strategy:
       fail-fast: false
       matrix:
-        machine: ${{ fromJSON(needs.prepare.outputs.machines) }}
+        machine: ${{ fromJSON(inputs.scale == '100' && '[1,2,3,4,5]' || '[1]') }}
+    env:
+      USERS: ${{ inputs.scale == '100' && '20' || inputs.scale }}
+      WORKERS: ${{ inputs.scale == '100' && '5' || '1' }}
     steps:
       - uses: actions/checkout@v4
       - uses: grafana/setup-k6-action@v1
         with:
           browser: true
-      - env:
-          START: ${{ needs.prepare.outputs.start }}
-          K6_WEB_DASHBOARD: 'true'
-          K6_WEB_DASHBOARD_EXPORT: dashboard.html
+      - name: Prepare Chromium sessions
         run: |
-          delay=$((START-$(date +%s)))
-          if (( delay > 0 )); then sleep "$delay"; fi
-          k6 run --log-format raw --console-output sessions.log browser-test.js
+          mkdir gate
+          echo 0 > gate/start
+          python3 -m http.server 8787 --bind 127.0.0.1 --directory gate >server.log 2>&1 &
+          (k6 run --log-format raw --console-output sessions.log browser-test.js && echo 0 > result || echo 1 > result) >k6.log 2>&1 &
+          for i in {1..90}; do
+            if [[ -f result ]]; then tail k6.log; exit 1; fi
+            if [[ -f sessions.log ]] && [[ $(grep -c READY- sessions.log || true) -eq $USERS ]]; then echo ready > ready.txt; exit 0; fi
+            sleep 1
+          done
+          tail k6.log
+          exit 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ready-${{ github.run_attempt }}-${{ matrix.machine }}
+          path: ready.txt
+      - name: Wait for every runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in {1..35}; do
+            data=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" | jq --arg prefix "ready-$GITHUB_RUN_ATTEMPT-" '[.artifacts[] | select(.name|startswith($prefix)) | .created_at]')
+            if [[ $(jq length <<< "$data") -eq $WORKERS ]]; then
+              epoch=$(date -d "$(jq -r max <<< "$data")" +%s)
+              echo $(((epoch+35)*1000)) > gate/tmp
+              mv gate/tmp gate/start
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Missing workers. No synchronized test."
+          exit 1
+      - name: Collect final status
+        run: |
+          until [[ -s result ]]; do sleep 3; done
+          tail -60 k6.log
+          exit "$(cat result)"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: runner-${{ matrix.machine }}
+          name: runner-${{ github.run_attempt }}-${{ matrix.machine }}
           path: |
             sessions.log
-            dashboard.html
+            k6.log
   report:
-    if: always() && needs.test.result != 'skipped'
     needs: test
+    if: always()
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          pattern: runner-*
+          pattern: runner-${{ github.run_attempt }}-*
           path: reports
       - run: python3 sales-report.py ${{ inputs.scale }} >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: combined-report
           path: sales-report.html

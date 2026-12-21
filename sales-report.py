@@ -3,10 +3,15 @@ from pathlib import Path
 target=int(sys.argv[1])
 events=[]
 times={}
-total=passed=workers=0
+total=passed=workers=cycles=0
+expected=5 if target==100 else 1
 for path in Path('reports').glob('runner-*/sessions.log'):
     seen=False
     for line in path.read_text(errors='replace').splitlines():
+        if 'CYCLE {' in line:
+            cycles+=1
+            for key,value in json.JSONDecoder().raw_decode(line.split('CYCLE ',1)[1])[0].items():
+                times.setdefault(key,[]).append(value)
         if 'SESSION [' not in line: continue
         vu,start,end,ok,steps=json.JSONDecoder().raw_decode(line.split('SESSION ',1)[1])[0]
         seen=True
@@ -21,10 +26,12 @@ for t,delta in sorted(events):
     active+=delta
     peak=max(peak,active)
     last=t
-if not total: sys.exit('No session records. Check runner logs.')
+verified=workers==expected and passed==total==target and duration>0
 lines=['Sales Register | Browser test',f'Target {target}    Peak observed {peak}    Seconds at target {duration/1000:.3f}',
-       f'Workers reporting {workers}/{target//5}    Journeys passed {passed}/{total}    Failed {total-passed}',
-       'Estimated overlap from first visible rows until journey ends, including pauses.',
+       f'Workers reporting {workers}/{expected}    Sessions passed {passed}/{total}    Failed {total-passed}',
+       f'Completed browsing cycles {cycles}    Missing sessions {target-total}',
+       'Target reached and all sessions passed' if verified else 'Target or session checks incomplete',
+       'Estimated overlap from first visible rows until session ends, including pauses.',
        'Based on runner clocks and logged journeys. Interrupted or missing records are excluded.',
        'Successful step timings in milliseconds','Action         Samples     Median       p95']
 for key,values in times.items():
@@ -34,3 +41,4 @@ for key,values in times.items():
 report='\n'.join(lines)
 print('~~~\n'+report+'\n~~~')
 Path('sales-report.html').write_text('<!doctype html><title>Sales browser report</title><style>body{background:#edf3f7;color:#12344a}pre{margin:5%;padding:3%;background:white;font:16px/2 monospace;white-space:pre-wrap}</style><pre>'+html.escape(report)+'</pre>')
+if not verified: sys.exit(1)

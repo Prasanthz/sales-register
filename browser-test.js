@@ -5,10 +5,11 @@ import { Trend, Rate } from 'k6/metrics';
 export const options = {
   scenarios: {
     sales: {
-      executor: 'constant-vus',
+      executor: 'per-vu-iterations',
       vus: Number(__ENV.USERS || 5),
       
-      duration: '5m',
+      iterations: 1,
+      maxDuration: '12m',
       gracefulStop: '1m',
       options: { browser: { type: 'chromium' } }
     }
@@ -49,12 +50,23 @@ export default async function () {
   }
   try {
     page = await browser.newPage();
+    console.log('READY-' + __VU);
+    const deadline = Date.now() + 300000;
+    let start = 0;
+    while (!start && Date.now() < deadline) {
+      await page.waitForTimeout(1000);
+      start = Number(http.get('http://127.0.0.1:8787/start').body);
+    }
+    if (!start || Date.now() > start) throw Error('Missed synchronized start');
+    await page.waitForTimeout(Math.max(1,start-Date.now()));
+    const finish = start + 300000;
     await step('open', () => page.goto('https://sales-register.onrender.com/', {
       waitUntil: 'domcontentloaded', timeout: 60000
     }), () => document.querySelectorAll('select option').length > 1 &&
       document.querySelectorAll('tbody tr').length > 1);
 
     const snapshot = () => page.evaluate(() => Array.from(document.querySelectorAll('tbody tr'), r => r.innerText).join('|'));
+    do {
     const first = await snapshot();
     const total = await page.evaluate(() => document.querySelector('p b').textContent);
     await step('next', () => page.getByRole('button', { name: 'Next' }).click(),
@@ -94,6 +106,9 @@ export default async function () {
         document.querySelector('input[type="text"]').value === '' &&
         document.body.innerText.includes('Page 1 of') &&
         !!document.querySelector('tbody tr') && document.querySelector('p b')?.textContent === count, total);
+    console.log('CYCLE ' + JSON.stringify(times));
+    times = {};
+    } while (Date.now() < finish);
     done = true;
   } catch (error) {
     console.error('Failed at ' + stage + ': ' + error.name + ' ' + error.message.slice(0,180));
@@ -102,5 +117,6 @@ export default async function () {
     if (page) await page.close();
   }
 }
+import http from 'k6/http';
 
 
