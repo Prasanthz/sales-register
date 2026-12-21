@@ -1,0 +1,70 @@
+name: Sales browser load
+on:
+  workflow_dispatch:
+    inputs:
+      scale:
+        description: Target browser users
+        type: choice
+        options: ['5', '25', '50', '100']
+        default: '5'
+        required: true
+permissions:
+  contents: read
+concurrency: sales-browser-test
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      machines: ${{ steps.plan.outputs.machines }}
+      start: ${{ steps.plan.outputs.start }}
+    steps:
+      - id: plan
+        env:
+          USERS: ${{ inputs.scale }}
+        run: |
+          curl --retry 3 --max-time 90 -fsS https://sales-register.onrender.com/ >/dev/null
+          echo "machines=$(seq 1 $((USERS/5)) | jq -sc .)" >> "$GITHUB_OUTPUT"
+          echo "start=$(($(date +%s)+120))" >> "$GITHUB_OUTPUT"
+  test:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: ${{ fromJSON(needs.prepare.outputs.machines) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: grafana/setup-k6-action@v1
+        with:
+          browser: true
+      - env:
+          START: ${{ needs.prepare.outputs.start }}
+          K6_WEB_DASHBOARD: 'true'
+          K6_WEB_DASHBOARD_EXPORT: dashboard.html
+        run: |
+          delay=$((START-$(date +%s)))
+          if (( delay > 0 )); then sleep "$delay"; fi
+          k6 run --log-format raw --console-output sessions.log browser-test.js
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: runner-${{ matrix.machine }}
+          path: |
+            sessions.log
+            dashboard.html
+  report:
+    if: always() && needs.test.result != 'skipped'
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: runner-*
+          path: reports
+      - run: python3 sales-report.py ${{ inputs.scale }} >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: combined-report
+          path: sales-report.html
