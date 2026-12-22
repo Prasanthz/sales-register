@@ -1,0 +1,70 @@
+name: Sales live screens
+on:
+  workflow_dispatch:
+    inputs:
+      scale:
+        description: Browser sessions
+        type: choice
+        options: ['5','20','100']
+        default: '5'
+        required: true
+permissions:
+  contents: read
+concurrency: sales-browser-test
+env:
+  LIVE_URL: ${{ vars.LIVE_URL }}
+  RUN: ${{ github.run_id }}-${{ github.run_attempt }}
+  SCALE: ${{ inputs.scale }}
+jobs:
+  init:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install --prefix live --no-audit --ignore-scripts playwright-core@1.66.1
+      - run: node live/worker.cjs
+        env:
+          PHASE: init
+          PUBLISH_KEY: ${{ secrets.PUBLISH_KEY }}
+  browser:
+    needs: init
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: ${{ fromJSON(inputs.scale == '100' && '[1,2,3,4,5]' || '[1]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install --prefix live --no-audit --ignore-scripts playwright-core@1.66.1
+      - run: CHROME_PATH="$(which google-chrome)" node live/worker.cjs
+        env:
+          PUBLISH_KEY: ${{ secrets.PUBLISH_KEY }}
+          WORKER: ${{ matrix.machine }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: runner-${{ github.run_attempt }}-${{ matrix.machine }}
+          path: sessions.log
+  report:
+    if: always() && needs.browser.result != 'skipped'
+    needs: browser
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: runner-${{ github.run_attempt }}-*
+          path: reports
+      - run: python3 live/report.py "$SCALE" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-report-${{ github.run_attempt }}
+          path: sales-report.html
+      - if: always() && hashFiles('sales-report.html') != ''
+        run: |
+          npm install --prefix live --no-audit --ignore-scripts playwright-core@1.66.1
+          node live/worker.cjs
+        env:
+          PHASE: report
+          PUBLISH_KEY: ${{ secrets.PUBLISH_KEY }}
