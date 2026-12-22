@@ -1,7 +1,7 @@
 const {chromium}=require('playwright-core'),fs=require('fs')
 const {LIVE_URL,PUBLISH_KEY,RUN,WORKER,SCALE}=process.env
 const site='https://sales-register.onrender.com/',count=Math.min(20,+SCALE)
-const slots=Array.from({length:count},(_,i)=>({id:(WORKER-1)*count+i+1,status:'Waiting',times:{}}))
+const slots=Array.from({length:count},(_,i)=>({id:(WORKER-1)*count+i+1,status:'Waiting',times:{},counts:[0,0,0,0,0,0],cycles:0}))
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 const write=(type,value)=>fs.appendFileSync('sessions.log',type+' '+JSON.stringify(value)+'\n')
 async function post(path,body){
@@ -13,7 +13,7 @@ let browser,start,active=true
 async function stream(){
  let errors=0
  while(active){
-  const items=slots.map(s=>({id:s.id,status:s.status,img:s.img}))
+  const items=slots.map(s=>({id:s.id,status:s.status,img:s.img,counts:s.counts,cycles:s.cycles}))
   try{
    await post('/frames',{items})
    for(const [i,item] of items.entries())if(slots[i].img===item.img)slots[i].img=null
@@ -35,6 +35,7 @@ async function main(){
   const feed=stream()
   await Promise.all(slots.map(user))
   await pause(1200);active=false;await feed
+  await post('/frames',{items:slots.map(({id,status,counts,cycles})=>({id,status,counts,cycles}))})
   if(slots.some(s=>s.status!=='Passed'))process.exitCode=1
  }finally{active=false;await browser.close()}
 }
@@ -53,6 +54,7 @@ async function user(s){
    const t=Date.now()
    await action()
    await verify()
+   s.counts[['Opening sales','Next','Previous','Product filter','Date filter','Clear filters'].indexOf(name)]++
    s.times[({ 'Opening sales':'open',Next:'next',Previous:'previous','Product filter':'product','Date filter':'date','Clear filters':'clear'})[name]]=Date.now()-t
    await pause()
  }
@@ -88,6 +90,7 @@ async function user(s){
  const clear=btn('Clear filters');await mark(clear)
  await step('Clear filters',()=>clear.click(),()=>p.waitForFunction(n=>!document.querySelector('select').value&&!document.querySelector('input[type=text]').value&&document.querySelector('p b')?.textContent===n,total))
 
+ s.cycles++
  write('CYCLE',s.times)
  s.times={}
  }while(Date.now()<start+300000)
