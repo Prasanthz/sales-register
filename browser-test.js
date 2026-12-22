@@ -9,7 +9,7 @@ export const options = {
       vus: Number(__ENV.USERS || 5),
       
       iterations: 1,
-      maxDuration: '12m',
+      maxDuration: '17m',
       gracefulStop: '1m',
       options: { browser: { type: 'chromium' } }
     }
@@ -51,7 +51,7 @@ export default async function () {
   try {
     page = await browser.newPage();
     console.log('READY-' + __VU);
-    const deadline = Date.now() + 300000;
+    const deadline = Date.now() + 720000;
     let start = 0;
     while (!start && Date.now() < deadline) {
       await page.waitForTimeout(1000);

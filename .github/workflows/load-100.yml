@@ -15,7 +15,7 @@ concurrency: sales-browser-test
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 16
+    timeout-minutes: 22
     strategy:
       fail-fast: false
       matrix:
@@ -33,13 +33,50 @@ jobs:
           mkdir gate
           echo 0 > gate/start
           python3 -m http.server 8787 --bind 127.0.0.1 --directory gate >server.log 2>&1 &
-          (k6 run --log-format raw --console-output sessions.log browser-test.js && echo 0 > result || echo 1 > result) >k6.log 2>&1 &
-          for i in {1..90}; do
-            if [[ -f result ]]; then tail k6.log; exit 1; fi
-            if [[ -f sessions.log ]] && [[ $(grep -c READY- sessions.log || true) -eq $USERS ]]; then echo ready > ready.txt; exit 0; fi
-            sleep 1
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:8787/start >/dev/null 2>&1; then break; fi
+            sleep 0.2
           done
-          tail k6.log
+          curl -fsS http://127.0.0.1:8787/start >/dev/null
+          export K6_BROWSER_TIMEOUT=90s
+          for attempt in 1 2; do
+            echo "Preparing $USERS browsers, attempt $attempt"
+            (
+              k6 run --log-format raw --console-output sessions.log browser-test.js &
+              pid=$!
+              echo "$pid" > k6.pid
+              status=0
+              wait "$pid" || status=$?
+              echo "$status" > result
+            ) >k6.log 2>&1 &
+            supervisor=$!
+            count=0
+            for i in {1..120}; do
+              if [[ -s result ]]; then break; fi
+              if [[ -f sessions.log ]]; then
+                count=$(grep -c READY- sessions.log || true)
+                if grep -qE 'Failed at |SESSION ' sessions.log; then break; fi
+                if (( count == USERS )); then
+                  echo "$count browsers ready" | tee ready.txt
+                  exit 0
+                fi
+              fi
+              sleep 1
+            done
+            echo "::warning::Startup attempt $attempt failed with $count/$USERS ready"
+            grep -Ei 'failed at|error|fatal|unexpectedly' sessions.log k6.log | tail -12 || true
+            if [[ ! -s result && -s k6.pid ]]; then kill -INT "$(cat k6.pid)" || true; fi
+            for j in {1..15}; do [[ -s result ]] && break; sleep 1; done
+            if [[ ! -s result ]]; then exit 1; fi
+            wait "$supervisor" || true
+            if (( attempt == 1 )); then
+              mkdir first-start
+              for f in sessions.log k6.log result k6.pid; do
+                if [[ -f "$f" ]]; then mv "$f" first-start/; fi
+              done
+              sleep 5
+            fi
+          done
           exit 1
       - uses: actions/upload-artifact@v4
         with:
@@ -49,7 +86,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for i in {1..35}; do
+          for i in {1..70}; do
             data=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" | jq --arg prefix "ready-$GITHUB_RUN_ATTEMPT-" '[.artifacts[] | select(.name|startswith($prefix)) | .created_at]')
             if [[ $(jq length <<< "$data") -eq $WORKERS ]]; then
               epoch=$(date -d "$(jq -r max <<< "$data")" +%s)
@@ -73,6 +110,7 @@ jobs:
           path: |
             sessions.log
             k6.log
+            first-start/
   report:
     needs: test
     if: always()
