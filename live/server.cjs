@@ -36,14 +36,23 @@ http.createServer(async(req,res)=>{
    let body=''
    for await(const chunk of req){body+=chunk;if(body.length>4000000)return fail(413)}
    const x=JSON.parse(body)
+   if(!run && ['/ready','/frames','/report'].includes(url)){
+    if(!/^\d+-\d+$/.test(x.run)||!Number.isInteger(x.target)||x.target<1||x.target>100)return fail(400)
+    if(url==='/frames'&&(!Number.isSafeInteger(x.started)||x.started<=0||!Array.isArray(x.items)))return fail(400)
+    run=x.run;target=x.target
+    console.log('Restored empty monitor for',run,url)
+    publish({reset:true,run,target})
+   }
    if(url==='/init'){
     if(!/^\d+-\d+$/.test(x.run)||!Number.isInteger(x.target)||x.target<1||x.target>100)return fail(400)
     usage={};run=x.run;target=x.target;ready.clear();frames={};updated=start=0;report=null;publish({reset:true,run,target})
-   }else if(!run||x.run!==run)return fail(409)
+   }else if(!run||x.run!==run){res.statusCode=409;return res.end('different run')}
    else if(url==='/ready'){
     ready.add(x.worker)
     if(!start&&ready.size===Math.ceil(target/20))start=Date.now()+12000
    }else if(url==='/frames'){
+    if(report)return fail(409)
+    if(!start&&Number.isSafeInteger(x.started)&&x.started>0)start=x.started
     if(!start)return fail(409)
     updated=Date.now()
     for(const item of x.items){

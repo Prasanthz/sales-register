@@ -5,8 +5,8 @@ const slots=Array.from({length:count},(_,i)=>({id:(WORKER-1)*20+i+1,status:'Wait
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 const write=(type,value)=>fs.appendFileSync('sessions.log',type+' '+JSON.stringify(value)+'\n')
 async function post(path,body){
- const r=await fetch(LIVE_URL+path,{method:'POST',headers:{authorization:'Bearer '+PUBLISH_KEY},body:JSON.stringify({run:RUN,...body}),signal:AbortSignal.timeout(15000),redirect:'error'})
- if(!r.ok)throw Error('Relay HTTP '+r.status)
+ const r=await fetch(LIVE_URL+path,{method:'POST',headers:{authorization:'Bearer '+PUBLISH_KEY},body:JSON.stringify({run:RUN,target:+SCALE,started:start,...body}),signal:AbortSignal.timeout(15000),redirect:'error'})
+ if(!r.ok)throw Error('Relay HTTP '+r.status+' on '+path)
  return r.json()
 }
 let browser,start,active=true
@@ -17,7 +17,11 @@ async function stream(){
   try{
    await post('/frames',{items})
    for(const [i,item] of items.entries())if(slots[i].img===item.img)slots[i].img=null
-  }catch{errors++}
+  }catch(e){
+   errors++
+   if(errors===1||errors%20===0)console.warn('Broadcast failed',e.message)
+   await pause(1500)
+  }
   await pause(100)
  }
  if(errors)console.log('Missed broadcast batches:',errors)
@@ -35,7 +39,7 @@ async function main(){
   const feed=stream()
   await Promise.all(slots.map(user))
   await pause(1200);active=false;await feed
-  await post('/frames',{items:slots.map(({id,status,counts,cycles})=>({id,status,counts,cycles}))})
+  try{await post('/frames',{items:slots.map(({id,status,counts,cycles})=>({id,status,counts,cycles}))})}catch(e){console.warn('Final dashboard update failed',e.message)}
   if(slots.some(s=>s.status!=='Passed'))process.exitCode=1
  }finally{active=false;await browser.close()}
 }
@@ -48,6 +52,8 @@ async function user(s){
  let ready=0
  try{
  p.setDefaultTimeout(30000)
+ p.on('response',r=>{if(r.url().startsWith(site+'api/')&&r.status()>=400)console.warn('Browser',s.id,s.status,new URL(r.url()).pathname,r.status())})
+ p.on('requestfailed',r=>{if(r.url().startsWith(site+'api/'))console.warn('Browser',s.id,s.status,new URL(r.url()).pathname,r.failure()?.errorText)})
  const pause=()=>p.waitForTimeout(1300+Math.random()*1800)
  async function step(name,action,verify){
    s.status=name
