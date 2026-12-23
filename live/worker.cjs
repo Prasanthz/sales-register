@@ -1,7 +1,7 @@
 const {chromium}=require('playwright-core'),fs=require('fs')
 const {LIVE_URL,PUBLISH_KEY,RUN,WORKER,SCALE}=process.env
-const site='https://sales-register.onrender.com/',count=Math.min(20,+SCALE)
-const slots=Array.from({length:count},(_,i)=>({id:(WORKER-1)*count+i+1,status:'Waiting',times:{},counts:[0,0,0,0,0,0],cycles:0}))
+const site='https://sales-register.onrender.com/',count=Math.min(20, +SCALE - 20 * (Number(WORKER || 1) - 1))
+const slots=Array.from({length:count},(_,i)=>({id:(WORKER-1)*20+i+1,status:'Waiting',times:{},counts:[0,0,0,0,0,0],cycles:0}))
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 const write=(type,value)=>fs.appendFileSync('sessions.log',type+' '+JSON.stringify(value)+'\n')
 async function post(path,body){

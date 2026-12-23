@@ -3,9 +3,8 @@ on:
   workflow_dispatch:
     inputs:
       scale:
-        description: Browser sessions
-        type: choice
-        options: ['5','20','100']
+        description: Browser sessions (whole number from 1 to 100)
+        type: string
         default: '5'
         required: true
 permissions:
@@ -18,7 +17,18 @@ env:
 jobs:
   init:
     runs-on: ubuntu-latest
+    outputs:
+      machines: ${{ steps.plan.outputs.machines }}
     steps:
+      - id: plan
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import os,re,json
+          value=os.environ['SCALE']
+          if not re.fullmatch(r'[1-9][0-9]?|100',value):
+              raise SystemExit('Enter a whole number from 1 to 100')
+          print('machines='+json.dumps(list(range(1,2+(int(value)-1)//20))))
+          PY
       - uses: actions/checkout@v4
       - run: npm install --prefix live --no-audit --ignore-scripts playwright-core@1.66.1
       - run: node live/worker.cjs
@@ -32,7 +42,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        machine: ${{ fromJSON(inputs.scale == '100' && '[1,2,3,4,5]' || '[1]') }}
+        machine: ${{ fromJSON(needs.init.outputs.machines) }}
     steps:
       - uses: actions/checkout@v4
       - run: npm install --prefix live --no-audit --ignore-scripts playwright-core@1.66.1

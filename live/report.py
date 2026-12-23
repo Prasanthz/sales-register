@@ -4,7 +4,7 @@ target=int(sys.argv[1])
 events=[]
 times={}
 total=passed=workers=cycles=0
-expected=5 if target==100 else 1
+expected=(target+19)//20
 for path in Path('reports').glob('runner-*/sessions.log'):
     seen=False
     for line in path.read_text(errors='replace').splitlines():

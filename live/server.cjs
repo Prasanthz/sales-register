@@ -37,12 +37,12 @@ http.createServer(async(req,res)=>{
    for await(const chunk of req){body+=chunk;if(body.length>4000000)return fail(413)}
    const x=JSON.parse(body)
    if(url==='/init'){
-    if(!/^\d+-\d+$/.test(x.run)||![5,20,100].includes(x.target))return fail(400)
+    if(!/^\d+-\d+$/.test(x.run)||!Number.isInteger(x.target)||x.target<1||x.target>100)return fail(400)
     usage={};run=x.run;target=x.target;ready.clear();frames={};updated=start=0;report=null;publish({reset:true,run,target})
    }else if(!run||x.run!==run)return fail(409)
    else if(url==='/ready'){
     ready.add(x.worker)
-    if(!start&&ready.size===(target===100?5:1))start=Date.now()+12000
+    if(!start&&ready.size===Math.ceil(target/20))start=Date.now()+12000
    }else if(url==='/frames'){
     if(!start)return fail(409)
     updated=Date.now()
